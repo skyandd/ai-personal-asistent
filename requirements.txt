@@ -1,0 +1,6 @@
+aiogram
+openai
+pydantic
+python-dotenv
+tzdata
+

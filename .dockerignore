@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+__pycache__
+**/__pycache__
+*.py[cod]
+*.log
+.env
+.env.*
+dist
+build
+*.egg-info
+node_modules
+.DS_Store
+
