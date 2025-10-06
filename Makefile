@@ -1,28 +1,23 @@
 IMAGE ?= personal-assistant-bot:latest
-CONTAINER ?= personal-assistant-bot
-ENV_FILE ?= .env
-DATA_DIR ?= $(PWD)/data
+COMPOSE ?= docker compose
 
 .PHONY: build up down logs restart clean
 
 build:
 	docker build -t $(IMAGE) .
 
-up: build
-	docker run -d --name $(CONTAINER) \
-		--restart unless-stopped \
-		--env-file $(ENV_FILE) \
-		-v $(DATA_DIR):/app/data \
-		$(IMAGE)
+up:
+	$(COMPOSE) up -d --build
 
 down:
-	- docker rm -f $(CONTAINER)
+	- $(COMPOSE) down -v
 
 logs:
-	docker logs -f $(CONTAINER)
+	$(COMPOSE) logs -f
 
-restart: down up
+restart:
+	$(COMPOSE) restart
 
 clean:
-	- docker rmi $(IMAGE)
+	- docker rmi $(IMAGE) || true
 

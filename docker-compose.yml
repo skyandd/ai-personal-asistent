@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16
+    container_name: personal-assistant-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  bot:
+    build: .
+    container_name: personal-assistant-bot
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://postgres:postgres@db:5432/postgres}
+    volumes:
+      - ./data:/app/data
+    command: ["/bin/sh", "-c", "alembic upgrade head && python -m bot.main"]
+
+volumes:
+  db_data:
+
+

@@ -1,6 +1,8 @@
 .git
 .gitignore
 .venv
+venv
+venv/
 __pycache__
 **/__pycache__
 *.py[cod]
@@ -12,4 +14,11 @@ build
 *.egg-info
 node_modules
 .DS_Store
+
+# IDE/editor files
+.idea/
+.vscode/
+
+# Do not send runtime data into image (mounted at runtime)
+data/
 

@@ -3,4 +3,7 @@ openai
 pydantic
 python-dotenv
 tzdata
+SQLAlchemy
+psycopg2-binary
+alembic
 

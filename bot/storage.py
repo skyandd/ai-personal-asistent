@@ -4,7 +4,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from config import TASKS_JSON_PATH
+from bot.config import TASKS_JSON_PATH
 
 
 def _ensure_file(path: Path) -> None:
@@ -30,13 +30,15 @@ def _atomic_write(path: Path, data: dict) -> None:
 
 def list_tasks(user_id: int) -> List[dict]:
     store = _read_all()
-    return store.get(str(user_id), [])
+    tasks = store.get(str(user_id), [])
+    # Hide completed tasks from UI-level listing
+    return [t for t in tasks if not t.get("done")]
 
 
 def add_task(user_id: int, text: str, date: Optional[str]) -> dict:
     store = _read_all()
     tasks = store.setdefault(str(user_id), [])
-    task = {"id": str(uuid.uuid4()), "text": text, "date": date}
+    task = {"id": str(uuid.uuid4()), "text": text, "date": date, "done": False}
     tasks.append(task)
     _atomic_write(TASKS_JSON_PATH, store)
     return task
@@ -54,4 +56,33 @@ def delete_task(user_id: int, task_id: str) -> bool:
         return False
     _atomic_write(TASKS_JSON_PATH, store)
     return True
+
+
+def get_task(user_id: int, task_id: str) -> Optional[dict]:
+    store = _read_all()
+    for t in store.get(str(user_id), []):
+        if t.get("id") == task_id:
+            return t
+    return None
+
+
+def complete_task(user_id: int, task_id: str, done: bool = True) -> bool:
+    store = _read_all()
+    uid = str(user_id)
+    if uid not in store:
+        return False
+    updated = False
+    for t in store[uid]:
+        if t.get("id") == task_id:
+            t["done"] = done
+            updated = True
+            break
+    if not updated:
+        return False
+    _atomic_write(TASKS_JSON_PATH, store)
+    return True
+
+
+# NOTE: JSON storage is intentionally kept as-is for tasks themselves.
+# Database is used for immutable logging of task actions/events.
 
