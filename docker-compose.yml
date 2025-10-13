@@ -6,6 +6,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: ""
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -15,6 +16,8 @@ services:
       - db_data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
+    # Create test database on container start if it doesn't exist
+    command: ["/bin/sh", "-c", "docker-entrypoint.sh postgres & sleep 5 && psql -U postgres -d postgres -tc \"SELECT 1 FROM pg_database WHERE datname = 'postgres_test'\" | grep -q 1 || psql -U postgres -d postgres -c 'CREATE DATABASE postgres_test;' && wait"]
 
   bot:
     build: .
@@ -29,6 +32,23 @@ services:
     volumes:
       - ./data:/app/data
     command: ["/bin/sh", "-c", "alembic upgrade head && python -m bot.main"]
+
+  bot_test:
+    build: .
+    container_name: personal-assistant-bot-test
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      APP_ENV: test
+      DATABASE_URL_TEST: ${DATABASE_URL_TEST:-postgresql+psycopg2://postgres:postgres@db:5432/postgres_test}
+    volumes:
+      - ./:/app
+    command: ["/bin/sh", "-c", "alembic upgrade head && python -m bot.main"]
+
+  # web service removed
 
 volumes:
   db_data:

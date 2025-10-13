@@ -13,6 +13,13 @@ MAIN_KB = ReplyKeyboardMarkup(
 )
 
 
+ADD_KB = ReplyKeyboardMarkup(
+    keyboard=[[KeyboardButton(text="Закончить")], [KeyboardButton(text="Список задач")]],
+    resize_keyboard=True,
+    one_time_keyboard=False,
+)
+
+
 def make_tasks_keyboard(tasks: list[dict]) -> InlineKeyboardMarkup:
     buttons = []
     for t in tasks:
@@ -34,4 +41,7 @@ def make_task_actions_keyboard(task_id: str, is_done: bool) -> InlineKeyboardMar
     ]
     back_row = [InlineKeyboardButton(text="⬅️ Назад", callback_data="back:list")]
     return InlineKeyboardMarkup(inline_keyboard=[actions_row, back_row])
+
+
+# Google integration was removed
 
