@@ -21,6 +21,9 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
+    app_env = os.getenv("APP_ENV", "prod").lower()
+    if app_env in ("test", "testing"):
+        return os.getenv("DATABASE_URL_TEST", os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:postgres@db:5432/postgres_test"))
     return os.getenv("DATABASE_URL", "postgresql+psycopg2://postgres:postgres@db:5432/postgres")
 
 

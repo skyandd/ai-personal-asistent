@@ -6,6 +6,7 @@ import logging
 import sys
 import tempfile
 from pathlib import Path
+from datetime import datetime, date
 from typing import Optional
 
 from aiogram import Bot, Dispatcher, F, Router
@@ -17,11 +18,12 @@ from aiogram.types import Message, CallbackQuery
 from openai import OpenAI
 
 from bot.config import TELEGRAM_BOT_TOKEN, OPENAI_API_KEY, OPENAI_PROXY_URL
-from bot.keyboards import MAIN_KB, make_tasks_keyboard, make_task_actions_keyboard
+from bot.keyboards import MAIN_KB, ADD_KB, make_tasks_keyboard, make_task_actions_keyboard
 from bot.storage import list_tasks, add_task, delete_task, get_task, complete_task
 from bot.db import session_scope
 from bot.logging_repo import log_task_event
-from prompts.prompt import Task, build_prompt, now_iso8601
+# Google integration removed
+from prompts.prompt import TaskList, build_prompt, now_iso8601
 
 
 # Configure logging to stdout so Docker captures logs
@@ -49,8 +51,13 @@ async def _run_blocking(func, *args, **kwargs):
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
 
+def _format_date_short(date_str: str | None) -> str:
+    if not date_str:
+        return ""
+    dt = datetime.fromisoformat(date_str)
+    return dt.date().isoformat()
 
-async def parse_task_with_gpt(user_text: str) -> Optional[Task]:
+async def parse_tasks_with_gpt(user_text: str) -> Optional[TaskList]:
     client = _get_openai_client()
     prompt = build_prompt(user_text, now_iso8601())
     def _call():
@@ -60,17 +67,18 @@ async def parse_task_with_gpt(user_text: str) -> Optional[Task]:
                 {"role": "system", "content": prompt},
                 {"role": "user", "content": user_text},
             ],
-            text_format=Task,
+            text_format=TaskList,
         )
         return response.output_parsed
 
     try:
-        logger.info("Parsing task with GPT", extra={})
+        logger.info("Parsing tasks with GPT", extra={})
         result = await _run_blocking(_call)
         if result is None:
             logger.info("GPT parse returned None")
         else:
-            logger.info("GPT parse succeeded: text='%s' date='%s'", getattr(result, "text", None), getattr(result, "date", None))
+            tasks_count = len(getattr(result, "tasks", []) or [])
+            logger.info("GPT parse succeeded: tasks_count=%d", tasks_count)
         return result
     except Exception:
         logger.exception("GPT parse failed")
@@ -119,7 +127,10 @@ async def cmd_start(message: Message):
 async def add_task_start(message: Message, state: FSMContext):
     logger.info("Add task flow started by user_id=%s", message.from_user.id if message.from_user else "?")
     await state.set_state(AddTaskStates.waiting_for_input)
-    await message.answer("Отправьте текст задачи или голосовое сообщение.")
+    await message.answer(
+        "Режим добавления: отправляйте задачи (текстом или голосом). По завершению, нажмите «Закончить».",
+        reply_markup=ADD_KB,
+    )
 
 
 @router.message(AddTaskStates.waiting_for_input, F.voice)
@@ -151,22 +162,36 @@ async def handle_voice(message: Message, state: FSMContext, bot: Bot):
         await message.answer("Не удалось распознать голос. Отправьте текст или другое голосовое.")
         return
 
-    task = await parse_task_with_gpt(text)
-    if not task:
+    parsed = await parse_tasks_with_gpt(text)
+    if not parsed:
         logger.info("GPT failed to parse voice text for user_id=%s", message.from_user.id if message.from_user else "?")
         await message.answer("Не удалось разобрать задачу. Попробуйте переформулировать.")
         return
 
-    saved = add_task(message.from_user.id, task.text, task.date)
-    try:
-        with session_scope() as s:
-            log_task_event(s, message.from_user.id, saved["text"], saved.get("date"), "added")
-    except Exception:
-        logger.exception("DB log failed for add (voice)")
-    logger.info("Task added from voice for user_id=%s id=%s", message.from_user.id if message.from_user else "?", saved.get("id"))
-    await state.clear()
-    pretty = f"Добавлено: {saved['text']}" + (f" — {saved['date']}" if saved.get('date') else "")
-    await message.answer(pretty, reply_markup=MAIN_KB)
+    tasks = getattr(parsed, "tasks", []) or []
+    if not tasks:
+        await message.answer(
+            "Задачи не распознаны. Отправьте текст ещё раз или нажмите «Финиш».",
+            reply_markup=ADD_KB,
+        )
+        return
+
+    added = []
+    for t in tasks:
+        saved = add_task(message.from_user.id, t.text, t.date)
+        try:
+            with session_scope() as s:
+                log_task_event(s, message.from_user.id, saved["text"], saved.get("date"), "added")
+        except Exception:
+            logger.exception("DB log failed for add (voice)")
+        added.append(saved)
+    logger.info("Tasks added from voice for user_id=%s count=%d", message.from_user.id if message.from_user else "?", len(added))
+    lines = [
+        (f"• {it['text']}" + (f" — {_format_date_short(it.get('date'))}" if it.get('date') else ""))
+        for it in added
+    ]
+    summary = "Добавлено задач: " + str(len(added)) + "\n" + "\n".join(lines)
+    await message.answer(summary + "\n\nМожете отправлять следующую задачу или нажмите «Закончить».", reply_markup=ADD_KB)
 
 
 @router.message(AddTaskStates.waiting_for_input, F.text)
@@ -180,26 +205,49 @@ async def handle_text_task(message: Message, state: FSMContext):
         else:
             await list_tasks_cmd(message)
         return
+    if message.text in ("Финиш", "Закончить"):
+        await state.clear()
+        await message.answer("Готово. Возвращаюсь в главное меню.", reply_markup=MAIN_KB)
+        return
     if message.text == "Добавить задачу":
         # Already in add flow; gently remind the user
-        await message.answer("Отправьте текст задачи или голосовое сообщение.")
+        await message.answer("Вы уже в режиме добавления. Отправьте текст задачи или голосовое сообщение, либо нажмите «Закончить».", reply_markup=ADD_KB)
         return
     logger.info("Text received from user_id=%s: %s", message.from_user.id if message.from_user else "?", message.text[:200])
-    task = await parse_task_with_gpt(message.text)
-    if not task:
+    parsed = await parse_tasks_with_gpt(message.text)
+    if not parsed:
         logger.info("GPT failed to parse text for user_id=%s", message.from_user.id if message.from_user else "?")
         await message.answer("Не удалось разобрать задачу. Попробуйте переформулировать.")
         return
-    saved = add_task(message.from_user.id, task.text, task.date)
-    try:
-        with session_scope() as s:
-            log_task_event(s, message.from_user.id, saved["text"], saved.get("date"), "added")
-    except Exception:
-        logger.exception("DB log failed for add (text)")
-    logger.info("Task added from text for user_id=%s id=%s", message.from_user.id if message.from_user else "?", saved.get("id"))
+    tasks = getattr(parsed, "tasks", []) or []
+    if not tasks:
+        await message.answer(
+            "Задачи не распознаны. Отправьте текст ещё раз или нажмите «Закончить».",
+            reply_markup=ADD_KB,
+        )
+        return
+    added = []
+    for t in tasks:
+        saved = add_task(message.from_user.id, t.text, t.date)
+        try:
+            with session_scope() as s:
+                log_task_event(s, message.from_user.id, saved["text"], saved.get("date"), "added")
+        except Exception:
+            logger.exception("DB log failed for add (text)")
+        added.append(saved)
+    logger.info("Tasks added from text for user_id=%s count=%d", message.from_user.id if message.from_user else "?", len(added))
+    lines = [
+        (f"• {it['text']}" + (f" — {_format_date_short(it.get('date'))}" if it.get('date') else ""))
+        for it in added
+    ]
+    summary = "Добавлено задач: " + str(len(added)) + "\n" + "\n".join(lines)
+    await message.answer(summary + "\n\nМожете отправлять следующую задачу или нажмите «Закончить».", reply_markup=ADD_KB)
+
+
+@router.message(AddTaskStates.waiting_for_input, F.text.in_({"Финиш", "Закончить"}))
+async def add_task_finish(message: Message, state: FSMContext):
     await state.clear()
-    pretty = f"Добавлено: {saved['text']}" + (f" — {saved['date']}" if saved.get('date') else "")
-    await message.answer(pretty, reply_markup=MAIN_KB)
+    await message.answer("Готово. Возвращаюсь в главное меню.", reply_markup=MAIN_KB)
 
 
 @router.message(F.text == "Удалить задачу")
@@ -221,6 +269,9 @@ async def list_tasks_cmd(message: Message):
         await message.answer("У вас нет задач.", reply_markup=MAIN_KB)
         return
     await message.answer("Список задач:", reply_markup=make_tasks_keyboard(tasks))
+
+
+## Removed Google calendar command
 
 
 @router.callback_query(F.data.startswith("task:"))

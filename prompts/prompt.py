@@ -9,66 +9,69 @@ class Task(BaseModel):
     text: str
     date: Optional[str]
 
+class TaskList(BaseModel):
+    tasks: list[Task]
+
 prompt_temp = Template("""
-You are a concise task-intake parser.
-Input: a free-form user message describing a task, and a reference “now” datetime.
-Goal: extract
+Ты — помощник по формированию списка задач.
 
-1. `text` — the clean, human-readable task title,
-2. `date` — the due datetime **only if the user explicitly specified a time reference** (absolute or relative).
-   Rules:
+Вход: свободная пользовательская фраза (может содержать несколько задач) и опорное время «сейчас».
+Цель: извлечь 0 или более задач. Для каждой задачи вернуть:
 
-* Do **not** infer or guess a date. If the user didn’t clearly specify any time expression, set `date` to `null`.
-* Normalize `date` to ISO 8601 (e.g., $data). Use the provided timezone if present; otherwise assume Europe/Amsterdam.
-* Keep `text` short and imperative, remove filler words and the explicit date phrase from it.
-* Output **only** a single JSON object with exactly these keys:
+1. `text` — короткое, ясное, повелительное название задачи без «воды»,
+2. `date` — дедлайн в формате ISO 8601, ТОЛЬКО если пользователь явно указал время (абсолютно или относительно).
 
-  ```json
-  { "text": string, "date": string | null }
-  ```
-* No extra commentary, no markdown.
+Правила:
 
-# User message template
+* Не выдумывайте даты. Если нет чёткой временной ссылки — `date` = `null`.
+* Нормализуйте `date` к ISO 8601 (например, $data). Используйте переданный часовой пояс; иначе — Europe/Amsterdam.
+* Если указан день/дата без времени, используйте 09:00 локального времени.
+* Убирайте из `text` явные временные фразы и слова-пустышки. Делайте формулировку краткой и императивной.
+
+Вывод:
+* Отдайте ТОЛЬКО один JSON-объект строго следующего вида (без комментариев и markdown):
+
+```json
+{ "tasks": [ { "text": string, "date": string | null } ] }
+```
+
+# Шаблон сообщения пользователя
 
 Message: {{user_message}}
 Now: {{now_iso8601}}
 
-# Примеры (для проверки, можно оставить в промпте или убрать)
+# Примеры
 
-**Example 1**
-Message: "Купить фильтры для воды завтра вечером"
+— Пример A (несколько задач):
+Message: "Купить фильтры для воды завтра вечером; Записаться к стоматологу во вторник утром"
 Now: 2025-10-03T19:00:00+02:00
 Output:
 
 ```json
-{"text":"Купить фильтры для воды","date":"2025-10-04T19:00:00+02:00"}
+{"tasks":[
+  {"text":"Купить фильтры для воды","date":"2025-10-04T19:00:00+02:00"},
+  {"text":"Записаться к стоматологу","date":"2025-10-07T09:00:00+02:00"}
+]}
 ```
 
-**Example 2**
+— Пример B (одна задача, без времени):
 Message: "Подумать над идеями для презентации"
 Now: 2025-10-03T19:00:00+02:00
 Output:
 
 ```json
-{"text":"Подумать над идеями для презентации","date":null}
+{"tasks":[
+  {"text":"Подумать над идеями для презентации","date":null}
+]}
 ```
 
-**Example 3**
-Message: "Call mom on Monday at 8pm"
+— Пример C (0 задач):
+Message: "Просто проверяю, как дела"
 Now: 2025-10-03T19:00:00+02:00
 Output:
 
 ```json
-{"text":"Call mom","date":"2025-10-06T20:00:00+02:00"}
-```
-
-**Example 4**
-Message: "Сделать отчёт к 15 октября"
-Now: 2025-10-03T19:00:00+02:00
-Output:
-
-```json
-{"text":"Сделать отчёт","date":"2025-10-15T09:00:00+02:00"}
+{"tasks":[]}
 ```
 """)
 
