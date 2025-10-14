@@ -15,6 +15,19 @@ class Base(DeclarativeBase):
 
 engine = create_engine(
     DATABASE_URL,
+    connect_args={
+        # Enable TCP keepalives so idle connections are kept alive across NATs/load balancers
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    },
+    # Validate connections before using them to avoid "server closed the connection"
+    pool_pre_ping=True,
+    # Recycle connections periodically to prevent server-side idle timeouts
+    pool_recycle=1800,  # seconds
+    # Prefer LIFO so newest (likely healthy) connections are reused first
+    pool_use_lifo=True,
     pool_size=DB_POOL_SIZE,
     max_overflow=DB_MAX_OVERFLOW,
     echo=DB_ECHO,
