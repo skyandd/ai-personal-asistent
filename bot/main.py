@@ -39,6 +39,17 @@ class AddTaskStates(StatesGroup):
     waiting_for_input = State()
 
 
+# Words that should finish/cancel add mode (handle both cases)
+FINISH_WORDS = {
+    "Финиш", "финиш",
+    "Закончить", "закончить",
+    "Стоп", "стоп",
+    "Отмена", "отмена",
+    "/cancel",
+    "Готово", "готово",
+    "Завершить", "завершить",
+}
+
 def _get_openai_client() -> OpenAI:
     api_key = OPENAI_API_KEY or os.getenv("OPENAI_API_KEY", "")
     openai_proxy = OPENAI_PROXY_URL or os.getenv("OPENAI_PROXY_URL", "")
@@ -191,6 +202,8 @@ async def handle_voice(message: Message, state: FSMContext, bot: Bot):
         for it in added
     ]
     summary = "Добавлено задач: " + str(len(added)) + "\n" + "\n".join(lines)
+    # Ensure we remain in add mode for subsequent messages
+    await state.set_state(AddTaskStates.waiting_for_input)
     await message.answer(summary + "\n\nМожете отправлять следующую задачу или нажмите «Закончить».", reply_markup=ADD_KB)
 
 
@@ -205,10 +218,7 @@ async def handle_text_task(message: Message, state: FSMContext):
         else:
             await list_tasks_cmd(message)
         return
-    if message.text in ("Финиш", "Закончить"):
-        await state.clear()
-        await message.answer("Готово. Возвращаюсь в главное меню.", reply_markup=MAIN_KB)
-        return
+    # Finish/cancel is handled by a dedicated global handler below
     if message.text == "Добавить задачу":
         # Already in add flow; gently remind the user
         await message.answer("Вы уже в режиме добавления. Отправьте текст задачи или голосовое сообщение, либо нажмите «Закончить».", reply_markup=ADD_KB)
@@ -241,10 +251,12 @@ async def handle_text_task(message: Message, state: FSMContext):
         for it in added
     ]
     summary = "Добавлено задач: " + str(len(added)) + "\n" + "\n".join(lines)
+    # Ensure we remain in add mode for subsequent messages
+    await state.set_state(AddTaskStates.waiting_for_input)
     await message.answer(summary + "\n\nМожете отправлять следующую задачу или нажмите «Закончить».", reply_markup=ADD_KB)
 
 
-@router.message(AddTaskStates.waiting_for_input, F.text.in_({"Финиш", "Закончить"}))
+@router.message(F.text.in_(FINISH_WORDS))
 async def add_task_finish(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("Готово. Возвращаюсь в главное меню.", reply_markup=MAIN_KB)
