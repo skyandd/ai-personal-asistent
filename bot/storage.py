@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from bot.config import TASKS_JSON_PATH
+from bot.db import session_scope
+from bot.models import TaskItem
+import uuid
 
 
 def _ensure_file(path: Path) -> None:
@@ -29,36 +32,46 @@ def _atomic_write(path: Path, data: dict) -> None:
 
 
 def list_tasks(user_id: int) -> List[dict]:
+    # Prefer DB as source of truth. Fall back to JSON if table is empty
+    with session_scope() as s:
+        rows = (
+            s.query(TaskItem)
+            .filter(TaskItem.user_id == user_id, TaskItem.done.is_(False))
+            .order_by(TaskItem.created_at.asc())
+            .all()
+        )
+        if rows:
+            return [
+                {"id": r.id, "text": r.text, "date": r.date, "done": r.done}
+                for r in rows
+            ]
+    # Legacy JSON fallback
     store = _read_all()
     tasks = store.get(str(user_id), [])
-    # Hide completed tasks from UI-level listing
     return [t for t in tasks if not t.get("done")]
 
 
 def add_task(user_id: int, text: str, date: Optional[str]) -> dict:
-    store = _read_all()
-    tasks = store.setdefault(str(user_id), [])
-    task = {"id": str(uuid.uuid4()), "text": text, "date": date, "done": False}
-    tasks.append(task)
-    _atomic_write(TASKS_JSON_PATH, store)
-    return task
+    new_id = str(uuid.uuid4())
+    with session_scope() as s:
+        s.add(TaskItem(id=new_id, user_id=user_id, text=text, date=date, done=False))
+    return {"id": new_id, "text": text, "date": date, "done": False}
 
 
 def delete_task(user_id: int, task_id: str) -> bool:
-    store = _read_all()
-    uid = str(user_id)
-    if uid not in store:
-        return False
-    before = len(store[uid])
-    store[uid] = [t for t in store[uid] if t.get("id") != task_id]
-    after = len(store[uid])
-    if before == after:
-        return False
-    _atomic_write(TASKS_JSON_PATH, store)
-    return True
+    with session_scope() as s:
+        row = s.get(TaskItem, task_id)
+        if not row or row.user_id != user_id:
+            return False
+        s.delete(row)
+        return True
 
 
 def get_task(user_id: int, task_id: str) -> Optional[dict]:
+    with session_scope() as s:
+        row = s.get(TaskItem, task_id)
+        if row and row.user_id == user_id:
+            return {"id": row.id, "text": row.text, "date": row.date, "done": row.done}
     store = _read_all()
     for t in store.get(str(user_id), []):
         if t.get("id") == task_id:
@@ -67,22 +80,14 @@ def get_task(user_id: int, task_id: str) -> Optional[dict]:
 
 
 def complete_task(user_id: int, task_id: str, done: bool = True) -> bool:
-    store = _read_all()
-    uid = str(user_id)
-    if uid not in store:
-        return False
-    updated = False
-    for t in store[uid]:
-        if t.get("id") == task_id:
-            t["done"] = done
-            updated = True
-            break
-    if not updated:
-        return False
-    _atomic_write(TASKS_JSON_PATH, store)
-    return True
+    with session_scope() as s:
+        row = s.get(TaskItem, task_id)
+        if not row or row.user_id != user_id:
+            return False
+        row.done = done
+        return True
 
 
-# NOTE: JSON storage is intentionally kept as-is for tasks themselves.
-# Database is used for immutable logging of task actions/events.
+# NOTE: Legacy JSON storage is kept for backward compatibility / migration.
+# Primary source of truth is the database.
 

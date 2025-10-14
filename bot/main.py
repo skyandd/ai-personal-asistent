@@ -171,7 +171,7 @@ async def handle_voice(message: Message, state: FSMContext, bot: Bot):
     tasks = getattr(parsed, "tasks", []) or []
     if not tasks:
         await message.answer(
-            "Задачи не распознаны. Отправьте текст ещё раз или нажмите «Финиш».",
+            "Не удалось создать задачу. Попробуйте переформулировать текст.",
             reply_markup=ADD_KB,
         )
         return
@@ -222,7 +222,7 @@ async def handle_text_task(message: Message, state: FSMContext):
     tasks = getattr(parsed, "tasks", []) or []
     if not tasks:
         await message.answer(
-            "Задачи не распознаны. Отправьте текст ещё раз или нажмите «Закончить».",
+            "Не удалось создать задачу. Попробуйте переформулировать текст.",
             reply_markup=ADD_KB,
         )
         return
